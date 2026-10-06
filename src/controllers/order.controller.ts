@@ -3,11 +3,10 @@ import { prisma } from '../lib/prisma'
 import { AuthRequest } from '../types'
 import { createSnapToken } from '../services/payment.service'
 
-export const createOrder = async (req: AuthRequest, res: Response): Promise<void> => {
+export const previewOrder = async (req: AuthRequest, res: Response): Promise<void> => {
   const userId = req.user!.id
-  const { notes } = req.body
+  const { shippingAddress, courierName, shippingCost } = req.body
 
-  // Get cart items
   const cartItems = await prisma.cartItem.findMany({
     where: { userId },
     include: { product: true },
@@ -18,57 +17,67 @@ export const createOrder = async (req: AuthRequest, res: Response): Promise<void
     return
   }
 
-  // Validate stock for all items
-  for (const item of cartItems) {
-    if (item.product.stock < item.quantity) {
-      res.status(400).json({
-        success: false,
-        message: `Stok ${item.product.name} tidak cukup. Tersedia: ${item.product.stock}`,
-      })
+  const subtotal = cartItems.reduce(
+    (sum, item) => sum + item.product.price * item.quantity,
+    0
+  )
+  const totalAmount = subtotal + (shippingCost || 0)
+
+  const order = await prisma.order.create({
+    data: {
+      userId,
+      totalAmount,
+      shippingAddress,
+      courierName,
+      shippingCost,
+      status: 'PENDING_PAYMENT',
+      orderItems: {
+        create: cartItems.map((item) => ({
+          productId: item.productId,
+          quantity: item.quantity,
+          price: item.product.price,
+        })),
+      },
+    },
+  })
+
+  res.status(201).json({ success: true, data: order })
+}
+
+export const createOrder = async (req: AuthRequest, res: Response): Promise<void> => {
+  const { orderId } = req.body
+  const userId = req.user!.id
+  
+  const order = await prisma.order.findUnique({
+    where: { id: orderId },
+    include: { orderItems: { include: { product: true } }, user: { select: { name: true, email: true } } }
+  })
+
+  if (!order || order.userId !== userId) {
+      res.status(404).json({ success: false, message: 'Pesanan tidak ditemukan' })
+      return
+  }
+
+  // Validate stock
+  for (const item of order.orderItems) {
+    const product = await prisma.product.findUnique({ where: { id: item.productId } })
+    if (!product || product.stock < item.quantity) {
+      res.status(400).json({ success: false, message: `Stok ${item.product.name} tidak cukup` })
       return
     }
   }
 
-  const totalAmount = cartItems.reduce(
-    (sum, item) => sum + item.product.price * item.quantity,
-    0
-  )
-
-  // Create order in transaction
-  const order = await prisma.$transaction(async (tx) => {
-    // Create the order
-    const newOrder = await tx.order.create({
-      data: {
-        userId,
-        totalAmount,
-        notes,
-        orderItems: {
-          create: cartItems.map((item) => ({
-            productId: item.productId,
-            quantity: item.quantity,
-            price: item.product.price,
-          })),
-        },
-      },
-      include: {
-        orderItems: { include: { product: true } },
-        user: { select: { name: true, email: true } },
-      },
-    })
-
-    // Reduce stock
-    for (const item of cartItems) {
+  // Reduce stock
+  await prisma.$transaction(async (tx) => {
+    for (const item of order.orderItems) {
       await tx.product.update({
         where: { id: item.productId },
         data: { stock: { decrement: item.quantity } },
       })
     }
-
-    // Clear cart
     await tx.cartItem.deleteMany({ where: { userId } })
-
-    return newOrder
   })
+
 
   // Create Midtrans Snap token
   try {

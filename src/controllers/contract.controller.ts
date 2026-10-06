@@ -146,6 +146,17 @@ export const updateContractRequestStatus = async (req: Request, res: Response): 
         user: { select: { name: true, email: true } },
       },
     })
+    
+    await prisma.transactionLog.create({
+      data: {
+        contractId: id,
+        action: 'STATUS_CHANGED',
+        description: `Status kontrak diubah menjadi ${status}${notes ? ` - Catatan: ${notes}` : ''}`,
+        performedByRole: user.role,
+        performedByName: user.name || user.email,
+      }
+    })
+
     res.json({ success: true, data: updated })
   } catch (error: any) {
     res.status(404).json({ success: false, message: 'Kontrak tidak ditemukan' })

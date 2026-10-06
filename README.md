@@ -1,16 +1,54 @@
 # Gromar Backend API
 
-Backend Express.js + Prisma ORM + SQLite untuk toko online Gromar.
+Backend Express.js + Prisma ORM + PostgreSQL untuk platform Gromar.
 
-## 🚀 Quick Start
+## 🐳 Docker Deployment & Containerization (Modul 4 - UTS)
 
-### 1. Isi Midtrans Keys di `.env`
+### Docker Hub Repository
+* **Repository:** `https://hub.docker.com/r/farizalfisaputra/gromar-backend` 
+* **Tag Image:** `:v1-UTS` (contoh: `farizalfisaputra/gromar-backend:v1-UTS`)
 
-Edit file `.env` dan masukkan keys dari [dashboard.sandbox.midtrans.com](https://dashboard.sandbox.midtrans.com):
+### Menjalankan dengan Docker Compose
+Aplikasi backend beserta database PostgreSQL dapat dijalankan sekaligus menggunakan Docker Compose:
+
+```bash
+# 1. Jalankan PostgreSQL dan Backend
+docker compose up -d
+
+# 2. Cek status container
+docker compose ps
+
+# 3. Matikan service
+docker compose down
+```
+
+### Build & Push Manual ke Docker Hub
+```bash
+# Build image
+docker compose build
+
+# Tag image dengan username Docker Hub
+docker tag gromar/backend:v1-UTS farizalfisaputra/gromar-backend:v1-UTS
+
+# Push ke Docker Hub
+docker push farizalfisaputra/gromar-backend:v1-UTS
+```
+
+---
+
+## 🚀 Quick Start (Local Development)
+
+### 1. Isi Environment Variables di `.env`
+
+Salin dari `.env.example` lalu sesuaikan isinya:
 
 ```env
-MIDTRANS_SERVER_KEY=SB-Mid-server-XXXXXXXXXXXXXXXX   ← ganti ini
-MIDTRANS_CLIENT_KEY=SB-Mid-client-XXXXXXXXXXXXXXXX   ← ganti ini
+PORT=5000
+NODE_ENV=development
+JWT_SECRET=your_jwt_secret_key
+DATABASE_URL="postgresql://gromar:gromar123@localhost:5432/gromar_db?schema=public"
+MIDTRANS_SERVER_KEY=SB-Mid-server-XXXXXXXXXXXXXXXX
+MIDTRANS_CLIENT_KEY=SB-Mid-client-XXXXXXXXXXXXXXXX
 ```
 
 ### 2. Jalankan Backend
@@ -31,7 +69,8 @@ Server berjalan di `http://localhost:5000`
 | `npm run build` | Compile TypeScript ke JavaScript |
 | `npm start` | Jalankan production build |
 | `npm run db:generate` | Generate Prisma Client |
-| `npm run db:push` | Push schema ke database SQLite |
+| `npm run db:push` | Push schema ke database |
+| `npm run db:migrate` | Jalankan database migration |
 | `npm run db:seed` | Isi database dengan data sample |
 | `npm run db:studio` | Buka Prisma Studio (GUI database) |
 | `npm run db:reset` | Reset database + seed ulang |
@@ -107,7 +146,8 @@ backend-gromar/
 │   ├── types/              # TypeScript types
 │   ├── app.ts              # Express app setup
 │   └── index.ts            # Server entry point
-├── .env                    # Environment variables (buat dari .env.example)
-├── prisma.config.ts        # Prisma 7 config
-└── dev.db                  # SQLite database file (auto-created)
+├── Dockerfile              # Docker container definition (Debian node:22-slim)
+├── docker-compose.yml      # Multi-container orchestration (Backend + Postgres)
+├── entrypoint.sh           # Migration & startup script
+└── .env                    # Environment variables
 ```

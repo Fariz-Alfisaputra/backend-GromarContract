@@ -12,5 +12,19 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
+  backend:
+    build: .
+    image: gromar/backend:v1-UTS
+    container_name: gromar-backend
+    restart: always
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql://gromar:gromar123@postgres:5432/gromar_db?schema=public
+    depends_on:
+      - postgres
+
 volumes:
   postgres_data:

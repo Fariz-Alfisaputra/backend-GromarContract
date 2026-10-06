@@ -1,6 +1,7 @@
 import { Router } from 'express'
 import {
   createOrder,
+  previewOrder,
   getOrders,
   getOrderById,
   getAllOrders,
@@ -16,6 +17,7 @@ const router = Router()
 router.use(authMiddleware)
 
 router.post('/', createOrder)
+router.post('/preview', previewOrder)
 router.get('/', getOrders)
 router.get('/all', adminMiddleware, getAllOrders)
 router.get('/:id', getOrderById)
