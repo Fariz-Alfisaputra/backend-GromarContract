@@ -1,102 +1,39 @@
 import { Request, Response } from 'express'
-import { CUSTOMER_SERVICE_SYSTEM_PROMPT } from '../lib/knowledge-base'
-import { tryResolveDatabaseIntent } from '../services/db-chat.service'
-import { streamWithFallback, getAvailableProviders } from '../services/ai-provider.service'
-import { getKnowledgeContext } from '../services/knowledge-cache.service'
+import { prisma } from '../lib/prisma'
 
-export const handleChat = async (req: Request, res: Response): Promise<void> => {
-  try {
-    const { messages } = req.body
-    const cleanedMessages = Array.isArray(messages)
-      ? messages.filter((m: any) => m && typeof m.content === 'string' && m.content.trim())
-      : []
+const guidance = 'Saya hanya membantu seputar produk GROMAR. Coba “daftar produk”, “produk termurah”, atau “stok tomat”.'
+const loadCatalog = () => prisma.product.findMany({
+  select: { name: true, price: true, stock: true, unit: true, category: { select: { name: true } } },
+  orderBy: { price: 'asc' },
+})
+let cached: Awaited<ReturnType<typeof loadCatalog>> = []
+let expires = 0
 
-    if (cleanedMessages.length === 0) {
-      res.status(400).json({ success: false, message: 'messages wajib diisi' })
-      return
-    }
-
-    // Extract the latest user message
-    const lastUserMessageObj = [...cleanedMessages].reverse().find((m) => m.role === 'user')
-    const lastUserMessage = lastUserMessageObj ? lastUserMessageObj.content : ''
-
-    // Set Server-Sent Events (SSE) headers for fast streaming
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
-    res.setHeader('Cache-Control', 'no-cache, no-transform')
-    res.setHeader('Connection', 'keep-alive')
-    res.setHeader('X-Accel-Buffering', 'no')
-    res.flushHeaders?.()
-
-    // ─────────────────────────────────────────────────────────────
-    // FAST DETERMINISTIC DATABASE INTENT LAYER
-    // ─────────────────────────────────────────────────────────────
-    const dbResult = await tryResolveDatabaseIntent(lastUserMessage, req.headers.authorization)
-
-    if (dbResult.handled && dbResult.reply) {
-      console.log(`[CHAT] Database intent: ${dbResult.intentName}`)
-      console.log('[CHAT] Database response')
-
-      // Return instant database response via SSE stream
-      res.write(`data: ${JSON.stringify({ text: dbResult.reply })}\n\n`)
-      res.write('data: [DONE]\n\n')
-      res.end()
-      return
-    }
-
-    // ─────────────────────────────────────────────────────────────
-    // MULTI-PROVIDER AI LAYER (Gemini / OpenAI / Groq + Fallback)
-    // ─────────────────────────────────────────────────────────────
-    const availableProviders = getAvailableProviders()
-    console.log(`[CHAT] AI intent: ${dbResult.intentName || 'general_ai'} | Available providers: ${availableProviders.map((p) => p.name).join(', ') || 'none'}`)
-
-    if (availableProviders.length === 0) {
-      console.warn('[ChatController] No AI provider configured. Set at least one API key in .env')
-      res.write(`data: ${JSON.stringify({ error: 'Layanan AI belum dikonfigurasi. Hubungi administrator.' })}\n\n`)
-      res.write('data: [DONE]\n\n')
-      res.end()
-      return
-    }
-
-    // Build enriched system instruction with knowledge cache + hybrid DB context
-    const knowledgeContext = await getKnowledgeContext()
-    let effectiveSystemInstruction = CUSTOMER_SERVICE_SYSTEM_PROMPT
-    if (knowledgeContext) {
-      effectiveSystemInstruction += `\n\n${knowledgeContext}`
-    }
-    if (dbResult.contextData) {
-      effectiveSystemInstruction += `\n\n${dbResult.contextData}`
-    }
-
-    let isAborted = false
-    req.on('close', () => {
-      isAborted = true
-    })
-
-    const { success, providerUsed } = await streamWithFallback(
-      effectiveSystemInstruction,
-      cleanedMessages,
-      res,
-      () => isAborted
-    )
-
-    if (!isAborted) {
-      if (success) {
-        console.log(`[CHAT] Response from '${providerUsed}'`)
-      } else {
-        console.error('[CHAT] All AI providers failed')
-        res.write(`data: ${JSON.stringify({ error: 'Semua layanan AI sedang tidak tersedia. Silakan coba lagi nanti.' })}\n\n`)
-      }
-      res.write('data: [DONE]\n\n')
-      res.end()
-    }
-  } catch (error) {
-    console.error('[ChatController] Streaming error:', error)
-    if (!res.headersSent) {
-      res.status(500).json({ success: false, message: 'Terjadi kesalahan pada layanan streaming chat.' })
-    } else {
-      res.write(`data: ${JSON.stringify({ error: 'Terjadi kesalahan saat streaming respons.' })}\n\n`)
-      res.write('data: [DONE]\n\n')
-      res.end()
-    }
+export async function handleChat(req: Request, res: Response): Promise<void> {
+  const messages = req.body?.messages
+  const last = Array.isArray(messages) && [...messages].reverse().find(m => m?.role === 'user')
+  if (typeof last?.content !== 'string' || !last.content.trim()) {
+    res.status(400).json({ success: false, message: 'Pertanyaan wajib diisi' })
+    return
   }
+  const q = last.content.toLowerCase().trim()
+  let reply = guidance
+  try {
+    if (/\b(produk|katalog|kategori|stok|harga|termurah|termahal|tersedia|jual|rekomendasi)\b/.test(q)) {
+      if (Date.now() >= expires) {
+        cached = await loadCatalog()
+        expires = Date.now() + 30_000
+      }
+      const words = new Set(q.match(/[\p{L}\p{N}]+/gu) || [])
+      const matches = cached.filter(p => `${p.name} ${p.category.name}`.toLowerCase().split(/\s+/).some(w => words.has(w)))
+      const list = matches.length ? matches : /\b(produk|katalog|kategori|termurah|termahal)\b/.test(q) ? cached : []
+      const selected = /termahal/.test(q) ? list.slice(-1) : /termurah/.test(q) ? list.slice(0, 1) : list.slice(0, 10)
+      reply = selected.length ? selected.map(p => `${p.name} — Rp${p.price.toLocaleString('id-ID')}/${p.unit}, stok ${p.stock} ${p.unit}`).join('\n') : 'Produk tidak ditemukan di katalog GROMAR.'
+    }
+  } catch {
+    reply = 'Katalog produk belum bisa diakses. Silakan coba lagi sebentar.'
+  }
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8')
+  res.setHeader('Cache-Control', 'no-cache, no-transform')
+  res.end(`data: ${JSON.stringify({ text: reply })}\n\ndata: [DONE]\n\n`)
 }
