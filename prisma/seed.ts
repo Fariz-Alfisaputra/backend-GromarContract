@@ -54,7 +54,7 @@ async function main() {
         price: 15000,
         stock: 500,
         unit: 'kg',
-        imageUrl: 'https://images.unsplash.com/photo-1561136594-7f68af771d46?w=400',
+        imageUrl: '/agri-vegetables.webp',
         categoryId: sayuran.id,
       },
     }),
